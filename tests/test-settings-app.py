@@ -31,7 +31,7 @@ assert 'sensitivity = -0.35,' in lua and 'kb_variant = "x\\"y",' in lua and 'kb_
 mons = hp.parse_monitors(json.dumps([{"name":"DP-1","description":"BenQ ","width":1920,"height":1080,"refreshRate":143.981,"scale":1.0,
   "availableModes":["1280x720@60.00Hz","1920x1080@60.00Hz","1920x1080@143.98Hz","1920x1080@143.98Hz"]}]))
 m = mons[0]; assert m["modes"][0]=="1920x1080@143.98" and m["current"]=="1920x1080@143.98" and len(m["modes"])==3 and m["desc"]=="BenQ", m
-assert hp.mode_label("1920x1080@60.00")=="1920 × 1080  —  60 Hz"
+assert hp.mode_label("1920x1080@60.00")=="1920 × 1080  —  60 Hz" and "recommandé" in hp.mode_label("preferred")
 assert hp.best_mode(m["modes"])=="1920x1080@143.98"
 f = home+"/m.lua"; open(f,"w").write('-- x\nhl.monitor({ output = "DP-1", mode = "1920x1080@60", position = "auto", scale = 1 })\nhl.monitor({ output = "HDMI-A-1", mode = "3840x2160@60", position = "auto-left", scale = "auto" })\n')
 r = hp.read_monitor_rules(f); assert r["HDMI-A-1"]["scale"]=="auto" and r["DP-1"]["mode"]=="1920x1080@60", r
@@ -94,9 +94,10 @@ with mock.patch.object(hp,"run",fake_run):
     clicked = [c for c in btn.connect.call_args_list if c[0][0]=="clicked"][0][0][1]
     # sélections : combos renvoient 0 (MagicMock) -> forcer entiers
     for o,a,k in created["ComboRow"]: o.get_selected.return_value = 0
+    created["ComboRow"][0][0].get_selected.return_value = 1   # DP-1 : 1er vrai mode (après « par défaut »)
     clicked()
     txt = open(hp.MONITORS_LUA).read()
-    assert 'output = "DP-1", mode = "1920x1080@143.98", position = "auto", scale = 1.0' in txt and 'HDMI-A-1' in txt, txt
+    assert 'output = "DP-1", mode = "1920x1080@143.98", position = "auto", scale = 1.0' in txt and 'output = "HDMI-A-1", mode = "preferred"' in txt, txt
     assert ["hyprctl","reload"] in runs
     # dialogue de confirmation : réponse « revert » -> fichier restauré (absent avant)
     dlg = created["AlertDialog"][0][0]

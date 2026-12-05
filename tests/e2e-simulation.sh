@@ -744,6 +744,15 @@ check "S18 sans confirmation : ancien réglage remis automatiquement" bash -c "[
 rm -f "$MOCK"/fuzzel-*; echo 'Automatique' >"$MOCK/fuzzel-1"; echo 'Garder' >"$MOCK/fuzzel-2"; rm -f "$H/.config/hypr/monitors.lua"
 run_installer --monitors
 check "S18 automatique : fréquence maximale de chaque écran" bash -c "grep -q '1920x1080@143.98' '$H/.config/hypr/monitors.lua' && grep -q '1920x1080@75.00' '$H/.config/hypr/monitors.lua'"
+head -n1 "$H/.config/hypr/monitors.lua" | grep -q 'détecté au premier démarrage' || sed -i '1s/.*/-- # MANAGED-BY: hypr-installer — détecté au premier démarrage (résolution native, fréquence max.)/' "$H/.config/hypr/monitors.lua"
+cp "$H/.config/hypr/monitors.lua" "$T/mon-auto"
+RUN_ENV=()
+run_installer --yes
+check "S18 mise à jour : fréquence forcée par une ancienne version retirée (sauvegardée)" bash -c "[[ $RC -eq 0 && ! -e '$H/.config/hypr/monitors.lua' ]] && cmp -s '$H/.config/hypr/monitors.lua.auto-old' '$T/mon-auto'"
+printf -- '-- # MANAGED-BY: hypr-installer — écrans (Paramètres : Super+I, ou Super+F2)\nhl.monitor({ output = "DP-1", mode = "1920x1080@143.98", position = "auto", scale = 1.0 })\n' >"$H/.config/hypr/monitors.lua"
+run_installer --yes
+check "S18 réglage choisi dans Paramètres : conservé" grep -q '1920x1080@143.98' "$H/.config/hypr/monitors.lua"
+RUN_ENV=(HYPRLAND_INSTANCE_SIGNATURE=test WAYLAND_DISPLAY=wayland-1)
 RUN_ENV=()
 run_installer --monitors
 check "S18 hors session : refus clair" bash -c "[[ $RC -ne 0 ]] && grep -q 'Super+F2' '$OUT'"

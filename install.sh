@@ -13,7 +13,7 @@
 set -Eeuo pipefail
 shopt -s inherit_errexit nullglob
 
-readonly INSTALLER_VERSION="3.7.0"
+readonly INSTALLER_VERSION="3.8.0"
 # Schéma des points de reprise : à incrémenter si la signification d'une étape change.
 readonly CHECKPOINT_SCHEMA=4
 readonly MAIN_PID=$$
@@ -2218,7 +2218,19 @@ EOF
   ok "Démarrage automatique configuré (Quickshell, hypridle, presse-papiers, agent polkit Quickshell, premier démarrage)"
 }
 
-configure_desktop() { configure_themes; configure_fonts; configure_wallpapers; configure_startup; configure_settings_app; }
+configure_desktop() { configure_themes; configure_fonts; configure_wallpapers; configure_startup; configure_settings_app; migrate_auto_monitors; }
+
+# Versions ≤ 3.7 : au premier démarrage, chaque écran était forcé à sa fréquence
+# maximale (monitors.lua « détecté au premier démarrage »). Ce mode faisait
+# saccader la vidéo sur l'écran principal : retour au réglage par défaut de
+# l'écran. Les réglages choisis vous-même (Paramètres, Super+F2) sont conservés.
+migrate_auto_monitors() {
+  local conf="$CFG/hypr/monitors.lua"
+  if [[ -f $conf ]] && head -n1 "$conf" | grep -q 'détecté au premier démarrage'; then
+    mv -f -- "$conf" "$conf.auto-old"
+    ok "Écrans : réglage par défaut de chaque écran rétabli (l’ancien réglage automatique est dans monitors.lua.auto-old)"
+  fi
+}
 
 # Application « Paramètres » (Super+I) : écrans, souris, clavier (Hyprland), et
 # accès aux Paramètres GNOME (Wi-Fi, Bluetooth, son, imprimantes, applications
@@ -2402,7 +2414,12 @@ def best_mode(modes):
     return modes[0] if modes else None
 
 
+PREFERRED = "preferred"
+
+
 def mode_label(mode):
+    if mode == PREFERRED:
+        return "Réglage par défaut de l'écran (recommandé)"
     mm = re.match(r"^(\d+)x(\d+)@([\d.]+)$", mode)
     if not mm:
         return mode
@@ -2577,7 +2594,7 @@ def run_gui(start_page="ecrans"):
                     if not m["modes"]:
                         continue
                     new[m["name"]] = {
-                        "mode": m["modes"][mode_row.get_selected()],
+                        "mode": ([PREFERRED] + m["modes"])[mode_row.get_selected()],
                         "position": POSITIONS[pos_row.get_selected()][0] if pos_row else "auto",
                         "scale": scales[scale_row.get_selected()],
                     }
@@ -2597,7 +2614,7 @@ def run_gui(start_page="ecrans"):
             def pick_best(*_):
                 for m, mode_row, _s, _sc, _p in widgets:
                     if m["modes"]:
-                        mode_row.set_selected(m["modes"].index(best_mode(m["modes"])))
+                        mode_row.set_selected(1 + m["modes"].index(best_mode(m["modes"])))
                 toast("Sélection faite : cliquez sur « Appliquer ».")
             best.connect("activated", pick_best)
             head.add(best)
@@ -2607,8 +2624,8 @@ def run_gui(start_page="ecrans"):
                 if not m["modes"]:
                     continue
                 g = Adw.PreferencesGroup(title=m["desc"] or m["name"], description="Sortie " + m["name"])
-                modes = m["modes"]
-                cur = rules.get(m["name"], {}).get("mode", m["current"])
+                modes = [PREFERRED] + m["modes"]
+                cur = rules.get(m["name"], {}).get("mode", PREFERRED)
                 mode_row = combo("Résolution et fréquence", [mode_label(x) for x in modes],
                                  modes.index(cur) if cur in modes else 0)
                 g.add(mode_row)
@@ -3120,6 +3137,7 @@ verify_step_10() {
   [[ -x $BIN_DIR/install.sh ]] || vp "copie de l’installateur absente ($BIN_DIR/install.sh)"
   [[ -f $HYPR_CUSTOM/env.lua ]] || vp "custom/env.lua absent"
   [[ -f $HOME/.icons/default/index.theme ]] || vp "thème de curseur par défaut absent"
+  head -n1 "$CFG/hypr/monitors.lua" 2>/dev/null | grep -q 'détecté au premier démarrage' && vp "fréquence d’écran forcée au maximum (ancienne version)"
   [[ -x $BIN_DIR/hypr-parametres ]] && cmp -s "$BIN_DIR/hypr-parametres" <(write_settings_app) || vp "application Paramètres absente ou ancienne version"
   verify_pkgs "${SETTINGS_APP_PKGS[@]}"
   return 0
@@ -3846,7 +3864,7 @@ session_monitors() {   # session_monitors [force]
     log "Écran $name : ${best%Hz} (modes : $modes)"
   done < <(hyprctl monitors all -j | jq -r '.[] | [.name, (.width|tostring), (.height|tostring), (.availableModes|join(" "))] | @tsv')
   [[ -n $out ]] || return 0
-  printf -- '-- %s — détecté au premier démarrage (résolution native, fréquence max.)\n%s' "$MANAGED_MARK" "$out" >"$conf.tmp"
+  printf -- '-- %s — choisi : résolution native, fréquence max. (Paramètres : Super+I)\n%s' "$MANAGED_MARK" "$out" >"$conf.tmp"
   mv -f "$conf.tmp" "$conf"
   hyprctl reload >/dev/null 2>&1 || true
 }
@@ -3892,7 +3910,9 @@ first_login() {
   [[ ${HYPR_INSTALLER_SESSION_TEST:-0} == 1 ]] && { log "Lancement d’essai (--session-debug) : premier démarrage différé"; return 0; }
   wait_for 60 hyprctl version || exit 0
   wait_for 60 qs -c ii ipc call TEST_ALIVE || log "Quickshell non joignable après 60 s"
-  session_monitors
+  # Écrans : réglage par défaut de chaque écran (« preferred », comme end-4 et
+  # Windows). Forcer la fréquence maximale faisait saccader les vidéos sur
+  # certains écrans ; changer de fréquence se fait dans Paramètres (Super+I).
   session_wallpaper
   sleep 3
   post_login_check
